@@ -1,0 +1,170 @@
+name: SDT5D M3 clean-room reproduction
+
+on:
+  push:
+    branches:
+      - feat/sdt5d-math-discovery-lab
+    paths:
+      - .github/workflows/sdt5d-m3-reproduction.yml
+      - verification/M3/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdt5d-m3-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  reproduce:
+    name: Lean 4.34.1 + legacy Comparator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout SDT5D verification branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned OpenAI math source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: openai/math
+          ref: 231fff3d84657fd4e36282e32c099d048bbe6b68
+          path: upstream/math
+          persist-credentials: false
+
+      - name: Checkout legacy Comparator
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: leanprover/comparator
+          ref: d03acab154d269c06e60e4de7e4cc85deebff94b
+          path: tools/comparator
+          persist-credentials: false
+
+      - name: Checkout Landrun
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Zouuup/landrun
+          ref: 573aa723afb16bb1da2dbe24fc00df46cd0ad13b
+          path: tools/landrun
+          persist-credentials: false
+
+      - name: Install Go 1.26.0
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.0'
+          cache: false
+
+      - name: Install both pinned Lean toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.elan/bin:$PATH"
+          elan toolchain install leanprover/lean4:v4.34.1
+          elan toolchain install leanprover/lean4:v4.34.0
+          lean --version
+          lake --version
+
+      - name: Build pinned Landrun binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/bin" "$GITHUB_WORKSPACE/artifacts"
+          cd "$GITHUB_WORKSPACE/tools/landrun"
+          CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/bin/landrun" ./cmd/landrun
+          "$GITHUB_WORKSPACE/bin/landrun" --help > "$GITHUB_WORKSPACE/artifacts/landrun-help.txt" 2>&1
+          go version > "$GITHUB_WORKSPACE/artifacts/go-version.txt"
+
+      - name: Build pinned legacy Comparator and its exporter
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/tools/comparator"
+          lake build lean4export comparator 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/comparator-build.log"
+          test -x .lake/build/bin/comparator
+          test -x .lake/packages/lean4export/.lake/build/bin/lean4export
+
+      - name: Record immutable inputs and runner facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "SDT5D_COMMIT=$GITHUB_SHA"
+            echo "UPSTREAM_COMMIT=231fff3d84657fd4e36282e32c099d048bbe6b68"
+            echo "COMPARATOR_COMMIT=d03acab154d269c06e60e4de7e4cc85deebff94b"
+            echo "LEAN4EXPORT_COMMIT=076e8e57707e813375e8f9da8bf989799ace9680"
+            echo "LANDRUN_COMMIT=573aa723afb16bb1da2dbe24fc00df46cd0ad13b"
+            echo "TARGET_LEAN=leanprover/lean4:v4.34.1"
+            echo "COMPARATOR_LEAN=leanprover/lean4:v4.34.0"
+            echo "RUNNER_KERNEL=$(uname -sr)"
+            echo "RUNNER_ARCH=$(uname -m)"
+            echo "GO_VERSION=$(go version)"
+            echo "ELAN_TOOLCHAINS:"
+            elan toolchain list
+          } | tee "$GITHUB_WORKSPACE/artifacts/environment.txt"
+          git -C "$GITHUB_WORKSPACE/upstream/math" rev-parse HEAD > "$GITHUB_WORKSPACE/artifacts/upstream-head.txt"
+          git -C "$GITHUB_WORKSPACE/tools/comparator" rev-parse HEAD > "$GITHUB_WORKSPACE/artifacts/comparator-head.txt"
+          git -C "$GITHUB_WORKSPACE/tools/landrun" rev-parse HEAD > "$GITHUB_WORKSPACE/artifacts/landrun-head.txt"
+
+      - name: Fetch pinned Mathlib cache
+        shell: bash
+        working-directory: upstream/math/lean
+        run: |
+          set -euo pipefail
+          lake exe cache get 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/lake-cache.log"
+
+      - name: Clean targeted Lean build
+        shell: bash
+        working-directory: upstream/math/lean
+        run: |
+          set -euo pipefail
+          lake build OAI.Geometry.SmoothPoincare 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/lean-build.log"
+
+      - name: Axiom report for the target theorem
+        shell: bash
+        working-directory: upstream/math/lean
+        run: |
+          set -euo pipefail
+          cat > "$GITHUB_WORKSPACE/SDT5DAxiomAudit.lean" <<'LEAN'
+          import OAI.Geometry.SmoothPoincare
+          #print axioms OAI.Geometry.SmoothPoincare.smooth_dimension_four_false
+          LEAN
+          lake env lean "$GITHUB_WORKSPACE/SDT5DAxiomAudit.lean" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/axiom-audit.log"
+
+      - name: Run Comparator in the documented systemd sandbox
+        shell: bash
+        working-directory: upstream/math/lean
+        run: |
+          set -euo pipefail
+          COMPARATOR_BIN="$GITHUB_WORKSPACE/tools/comparator/.lake/build/bin/comparator"
+          EXPORT_BIN="$GITHUB_WORKSPACE/tools/comparator/.lake/packages/lean4export/.lake/build/bin/lean4export"
+          LANDRUN_BIN="$GITHUB_WORKSPACE/bin/landrun"
+          test -x "$COMPARATOR_BIN"
+          test -x "$EXPORT_BIN"
+          test -x "$LANDRUN_BIN"
+          systemd-run --property=RestrictAddressFamilies=~AF_UNIX --user --pty \
+            -E "PATH=$PATH" \
+            --working-directory "$PWD" \
+            -- bash -lc "COMPARATOR_LANDRUN='$LANDRUN_BIN' COMPARATOR_LEAN4EXPORT='$EXPORT_BIN' lake env '$COMPARATOR_BIN' ComparatorChallenges/SmoothPoincare.json" \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/comparator-result.log"
+
+      - name: Hash retained evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          find artifacts -type f -print0 | sort -z | xargs -0 -r sha256sum > artifacts/SHA256SUMS.txt
+
+      - name: Upload raw M3 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdt5d-m3-evidence-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 90
