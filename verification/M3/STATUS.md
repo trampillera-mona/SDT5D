@@ -47,7 +47,7 @@ Created:
 
 The workflow checks out the exact upstream, Comparator, and Landrun commits; builds the tool binaries; fetches the locked Mathlib cache; runs the targeted Lean build; captures `#print axioms`; attempts Comparator in the documented `systemd-run --user` sandbox; and uploads raw logs plus SHA-256 hashes.
 
-Workflow source is committed on this branch. **No workflow run has yet been observed**, and no output artifact exists. The workflow must be started from the GitHub Actions UI (or another authorized workflow-dispatch mechanism) before any execution result can be reported.
+Workflow source is committed on this branch. **No workflow run has yet been observed**, and no output artifact exists. The workflow has not been observed running. The GitHub integration commits did not produce an Actions run in the run listing. Because this workflow is intentionally kept off the default branch, the reliable trigger is a new user-authored push to this same feature branch that changes a file under `verification/M3/` (for example, a one-line run-request note). Do not merge the workflow into `main` merely to make it dispatchable.
 
 ## Verification gate
 
