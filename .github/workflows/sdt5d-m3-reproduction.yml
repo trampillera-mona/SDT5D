@@ -33,6 +33,8 @@ jobs:
           repository: openai/math
           ref: 231fff3d84657fd4e36282e32c099d048bbe6b68
           path: upstream/math
+          sparse-checkout: lean
+          sparse-checkout-cone-mode: true
           persist-credentials: false
 
       - name: Checkout legacy Comparator
