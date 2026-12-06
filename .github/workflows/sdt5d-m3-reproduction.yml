@@ -66,8 +66,8 @@ jobs:
           export PATH="$HOME/.elan/bin:$PATH"
           elan toolchain install leanprover/lean4:v4.34.1
           elan toolchain install leanprover/lean4:v4.34.0
-          lean --version
-          lake --version
+          elan run leanprover/lean4:v4.34.1 lean --version
+          elan run leanprover/lean4:v4.34.1 lake --version
 
       - name: Build pinned Landrun binary
         shell: bash
@@ -158,6 +158,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
+          mkdir -p artifacts
           find artifacts -type f -print0 | sort -z | xargs -0 -r sha256sum > artifacts/SHA256SUMS.txt
 
       - name: Upload raw M3 evidence
