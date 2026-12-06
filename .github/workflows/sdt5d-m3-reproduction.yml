@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sdt5d-m3-${{ github.ref }}
+  group: sdt5d-m3-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
